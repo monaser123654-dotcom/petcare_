@@ -1,0 +1,59 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PetCare - الحجز</title>
+<style>body{font-family:system-ui;max-width:600px;margin:auto;padding:16px;background:#f6f8f7;color:#17302a}section{background:#fff;border-radius:12px;padding:14px;margin:12px 0}input,select,button{font:inherit;padding:9px;margin:4px 0;width:100%;box-sizing:border-box;border:1px solid #ccd8d4;border-radius:8px}button{background:#0f766e;color:#fff;cursor:pointer}small{white-space:pre-wrap;display:block}.row{border-top:1px solid #eee;padding:8px 0}.due{color:#b91c1c}</style>
+<a href="./">← الرئيسية</a><h2>عيادة PetCare</h2><div id="app">جاري التحميل…</div>
+<script src="config.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=i=>document.getElementById(i),app=$('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const AR={pending:'مستني التأكيد',confirmed:'مؤكد',cancelled:'ملغي',done:'تم'};
+const when=d=>new Date(d).toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'});
+const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Cairo'});
+let db;
+const ok=r=>{if(r.error){alert('حصل خطأ: '+r.error.message);throw r.error}return r.data};
+function login(){app.innerHTML=`<section><h3>دخول</h3><input id="tel" type="tel" placeholder="رقم الموبايل"><input id="pw" type="password" placeholder="كلمة السر: 6 على الأقل، حروف وأرقام"><button id="in">دخول</button>
+ <h3>أول مرة؟ اكتب فوق الرقم وكلمة السر وكمل هنا</h3><input id="fn" placeholder="الاسم الثلاثي"><input id="pet" placeholder="اسم الحيوان"><select id="kind"><option value="cat">قطة</option><option value="dog">كلب</option></select><button id="up">حساب جديد</button></section>`;
+ // Supabase محتاج إيميل، فبنولد واحد داخلي من الاسم ومبيتبعتلوش حاجة
+ const creds=()=>{const password=$('pw').value;
+  // يقبل الأرقام العربي و +20
+  const phone=$('tel').value.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'').replace(/^(00)?20/,'0');
+  if(!/^01[0125]\d{8}$/.test(phone)){alert('اكتب رقم موبايل صحيح من 11 رقم');return}
+  if(password.length<6||!/\p{L}/u.test(password)||!/\d/.test(password)){alert('كلمة السر 6 على الأقل، وفيها حروف وأرقام');return}
+  return {phone,email:'p'+phone+'@users.petcare.app',password}};
+ $('in').onclick=async()=>{const c=creds();if(!c)return;
+  const {error}=await db.auth.signInWithPassword({email:c.email,password:c.password});
+  error?alert('الرقم أو كلمة السر غلط'):start()};
+ $('up').onclick=async()=>{const pet=$('pet').value.trim(),name=$('fn').value.trim().replace(/\s+/g,' ');const c=creds();if(!c)return;
+  if(name.split(' ').length<3)return alert('اكتب الاسم ثلاثي');
+  if(!pet)return alert('اكتب اسم الحيوان');
+  const d=ok(await db.auth.signUp({email:c.email,password:c.password,options:{data:{full_name:name,phone:c.phone}}}));
+  if(!d.session)return alert('لازم تقفل Confirm email من Supabase');
+  ok(await db.from('pets').insert({name:pet,species:$('kind').value}));start()}}
+async function start(){
+ const {data:{user}}=await db.auth.getUser(); if(!user)return login();
+ const admin=ok(await db.rpc('is_admin'));
+ const pets=ok(await db.from('pets').select('*'));
+ const list=ok(await db.from('appointments').select('*,pets(name,species)').order('starts_at',{ascending:false}).limit(100));
+ const mine=pets.filter(p=>p.owner===user.id);
+ const due=d=>d&&(new Date(d)-new Date(today()))/864e5<=7;
+ const book=`<section><h3>حيواناتي</h3>${mine.map(p=>`<div class="row"><b>${esc(p.name)}</b> ${esc(p.age)} ${esc(p.weight)}<div class="${due(p.next_vaccine)?'due':''}">التطعيم: ${esc(p.next_vaccine||'-')}</div><div class="${due(p.next_parasite)?'due':''}">الدود والبراغيت: ${esc(p.next_parasite||'-')}</div></div>`).join('')}
+ <details><summary>إضافة حيوان</summary><input id="pn" placeholder="الاسم"><select id="ps"><option value="cat">قطة</option><option value="dog">كلب</option></select><input id="pa" placeholder="السن"><input id="pw8" placeholder="الوزن"><label>ميعاد التطعيم الجاي<input id="pv" type="date"></label><label>ميعاد الدود والبراغيت<input id="pp" type="date"></label><button id="add">حفظ</button></details></section>
+ <section><h3>حجز ميعاد</h3><select id="bp">${mine.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="sv"><option>كشف</option><option>تطعيم</option><option>متابعة</option></select><input id="day" type="date" min="${today()}"><select id="slot"></select><input id="ph" type="tel" placeholder="رقم الموبايل" value="${esc(user.user_metadata.phone)}"><input id="nt" placeholder="ملاحظات">
+ <label><input id="sc" type="checkbox" style="width:auto"> ابعت نتيجة آخر فحص للدكتور</label><button id="go">احجز</button></section>`;
+ app.innerHTML=(admin?'':book)+`<section><h3>${admin?'لوحة العيادة':'مواعيدي'}</h3>${list.map(a=>`<div class="row"><b>${when(a.starts_at)}</b> - ${esc(a.service)} - ${esc(a.pets?.name)} - ${AR[a.status]}${admin?`<small>${esc(a.owner_name)}\n${esc(a.phone)}\n${esc(a.note)}\n${esc(a.scan)}</small>`:''}
+ ${['pending','confirmed'].includes(a.status)?(admin?`<button data-id="${a.id}" data-s="${a.status==='pending'?'confirmed':'done'}">${a.status==='pending'?'تأكيد':'تم الكشف'}</button>`:'')+`<button data-id="${a.id}" data-s="cancelled">إلغاء</button>`:''}</div>`).join('')||'مفيش مواعيد'}</section><button id="out">خروج</button>`;
+ $('out').onclick=async()=>{await db.auth.signOut();login()};
+ app.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{ok(await db.from('appointments').update({status:b.dataset.s}).eq('id',b.dataset.id));start()});
+ if(admin)return;
+ $('add').onclick=async()=>{ok(await db.from('pets').insert({name:$('pn').value.trim()||null,species:$('ps').value,age:$('pa').value,weight:$('pw8').value,next_vaccine:$('pv').value||null,next_parasite:$('pp').value||null}));start()};
+ $('day').onchange=async()=>{const d=$('day').value;if(!d)return;
+  const busy=ok(await db.rpc('taken',{d})).map(x=>+new Date(x));
+  // فرق توقيت القاهرة في اليوم المختار (صيفي أو شتوي)
+  const off=new Intl.DateTimeFormat('en',{timeZone:'Africa/Cairo',timeZoneName:'longOffset'}).formatToParts(new Date(d+'T12:00Z')).find(p=>p.type==='timeZoneName').value.slice(3);
+  let h='';if(new Date(d+'T12:00Z').getUTCDay()!==5)for(let m=600;m<=1170;m+=30){const t=String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),x=new Date(d+'T'+t+off);if(x>new Date()&&!busy.includes(+x))h+=`<option value="${x.toISOString()}">${t}</option>`}
+  $('slot').innerHTML=h||'<option value="">مفيش مواعيد في اليوم ده</option>'};
+ $('go').onclick=async()=>{if(!$('bp').value||!$('slot').value||!$('ph').value)return alert('ضيف حيوان، واختار الميعاد، واكتب الموبايل');
+  let scan=null;try{if($('sc').checked)scan=localStorage.getItem('pc-last-scan')}catch{}
+  ok(await db.from('appointments').insert({pet_id:$('bp').value,service:$('sv').value,starts_at:$('slot').value,phone:$('ph').value,note:$('nt').value,scan}));alert('تم الحجز');start()};
+}
+if(!PC.url||!PC.key)app.textContent='الحجز لسه متفعلش (config.js).';else{db=supabase.createClient(PC.url,PC.key);start()}
+</script><script src="chat.js"></script></html>
